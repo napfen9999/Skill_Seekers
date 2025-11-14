@@ -249,14 +249,10 @@ class DocToSkillConverter:
         # Extract patterns (NEW: common code patterns)
         page['patterns'] = self.extract_patterns(main, page['code_samples'])
         
-        # Extract paragraphs
-        paragraphs = []
-        for p in main.find_all('p'):
-            text = self.clean_text(p.get_text())
-            if text and len(text) > 20:  # Skip very short paragraphs
-                paragraphs.append(text)
-        
-        page['content'] = '\n\n'.join(paragraphs)
+        # Extract all text content from main content area
+        # This captures content regardless of HTML structure (div, section, li, span, p, etc.)
+        # Modern docs (React/Next.js) often use semantic HTML instead of just <p> tags
+        page['content'] = self.clean_text(main.get_text(separator='\n\n', strip=True))
 
         # Extract links from entire page (not just main content)
         # This allows discovery of navigation links outside the main content area
@@ -484,10 +480,15 @@ class DocToSkillConverter:
         Returns:
             True if llms.txt was found and processed successfully
         """
+        # Check if llms.txt detection is explicitly disabled
+        explicit_url = self.config.get('llms_txt_url')
+        if explicit_url == "DISABLED":
+            logger.info("ℹ️  llms.txt detection disabled via config, using HTML scraping")
+            return False
+
         logger.info("\n🔍 Checking for llms.txt at %s...", self.base_url)
 
         # Check for explicit config URL first
-        explicit_url = self.config.get('llms_txt_url')
         if explicit_url:
             logger.info("\n📌 Using explicit llms_txt_url from config: %s", explicit_url)
 
