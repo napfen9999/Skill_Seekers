@@ -58,9 +58,23 @@ class LlmsTxtDetector:
         return found_variants
 
     def _check_url_exists(self, url: str) -> bool:
-        """Check if URL returns 200 status"""
+        """
+        Check if URL returns 200 status.
+
+        IMPORTANT: Rejects redirects to different domains to avoid
+        treating marketing pages as documentation.
+        """
         try:
             response = requests.head(url, timeout=5, allow_redirects=True)
+
+            # Check if we got redirected to a different domain
+            original_domain = urlparse(url).netloc
+            final_domain = urlparse(response.url).netloc
+
+            if original_domain != final_domain:
+                # Redirect to different domain = not a valid llms.txt
+                return False
+
             return response.status_code == 200
         except requests.RequestException:
             return False
