@@ -286,13 +286,149 @@ This skill combines knowledge from multiple sources:
         docs_dir = os.path.join(self.skill_dir, 'references', 'documentation')
         os.makedirs(docs_dir, exist_ok=True)
 
+        # Load scraped documentation data
+        docs_data_dir = f"output/{self.name}_docs_data"
+        pages_dir = os.path.join(docs_data_dir, "pages")
+
+        if not os.path.exists(pages_dir):
+            logger.warning(f"Documentation pages directory not found: {pages_dir}")
+            logger.info("Creating stub documentation references")
+            index_path = os.path.join(docs_dir, 'index.md')
+            with open(index_path, 'w') as f:
+                f.write("# Documentation\n\n")
+                f.write("Reference from official documentation.\n\n")
+            return
+
+        # Load all page JSON files
+        pages = []
+        for json_file in Path(pages_dir).glob("*.json"):
+            try:
+                with open(json_file, 'r', encoding='utf-8') as f:
+                    pages.append(json.load(f))
+            except Exception as e:
+                logger.warning(f"Error loading {json_file}: {e}")
+
+        if not pages:
+            logger.warning("No documentation pages found")
+            return
+
+        logger.info(f"Loaded {len(pages)} documentation pages")
+
+        # Get categories from config (for the documentation source)
+        categories_config = {}
+        for source in self.config.get('sources', []):
+            if source.get('type') == 'documentation':
+                categories_config = source.get('categories', {})
+                break
+
+        # Categorize pages using same logic as doc_scraper
+        categories = self._categorize_pages(pages, categories_config)
+
+        # Create reference file for each category
+        for category, category_pages in categories.items():
+            self._create_reference_file(docs_dir, category, category_pages)
+
         # Create index
         index_path = os.path.join(docs_dir, 'index.md')
         with open(index_path, 'w') as f:
-            f.write("# Documentation\n\n")
-            f.write("Reference from official documentation.\n\n")
+            f.write("# Documentation References\n\n")
+            f.write(f"**Total pages:** {len(pages)}\n\n")
+            f.write("## Categories\n\n")
+            for category in sorted(categories.keys()):
+                cat_display = category.replace('_', ' ').title()
+                f.write(f"- [{cat_display}]({category}.md) ({len(categories[category])} pages)\n")
 
-        logger.info("Created documentation references")
+        logger.info(f"Created documentation references ({len(categories)} categories)")
+
+    def _categorize_pages(self, pages: List[Dict], categories_config: Dict) -> Dict[str, List[Dict]]:
+        """Categorize pages using keyword matching (same logic as doc_scraper)."""
+        from urllib.parse import urlparse
+
+        # Initialize categories
+        categories = {cat: [] for cat in categories_config.keys()}
+        categories['other'] = []
+
+        # Categorization constants
+        MIN_CATEGORIZATION_SCORE = 2
+        CONTENT_PREVIEW_LENGTH = 500
+
+        for page in pages:
+            url = page['url'].lower()
+            title = page['title'].lower()
+            content = page.get('content', '').lower()[:CONTENT_PREVIEW_LENGTH]
+
+            categorized = False
+
+            # Match against keywords
+            for cat, keywords in categories_config.items():
+                score = 0
+                for keyword in keywords:
+                    keyword = keyword.lower()
+                    if keyword in url:
+                        score += 3
+                    if keyword in title:
+                        score += 2
+                    if keyword in content:
+                        score += 1
+
+                if score >= MIN_CATEGORIZATION_SCORE:
+                    categories[cat].append(page)
+                    categorized = True
+                    break
+
+            if not categorized:
+                categories['other'].append(page)
+
+        # Remove empty categories
+        categories = {k: v for k, v in categories.items() if v}
+
+        return categories
+
+    def _create_reference_file(self, docs_dir: str, category: str, pages: List[Dict]) -> None:
+        """Create reference file for a category (same logic as doc_scraper)."""
+        if not pages:
+            return
+
+        filepath = os.path.join(docs_dir, f"{category}.md")
+        lines = []
+
+        lines.append(f"# {self.name.title()} - {category.replace('_', ' ').title()}\n")
+        lines.append(f"**Pages:** {len(pages)}\n")
+        lines.append("---\n")
+
+        for page in pages:
+            lines.append(f"## {page['title']}\n")
+            lines.append(f"**URL:** {page['url']}\n")
+
+            # Table of contents from headings
+            if page.get('headings'):
+                lines.append("**Contents:**")
+                for h in page['headings'][:10]:
+                    level = int(h['level'][1]) if len(h['level']) > 1 else 1
+                    indent = "  " * max(0, level - 2)
+                    lines.append(f"{indent}- {h['text']}")
+                lines.append("")
+
+            # Content (NO TRUNCATION)
+            if page.get('content'):
+                lines.append(page['content'])
+                lines.append("")
+
+            # Code examples with language (NO TRUNCATION)
+            if page.get('code_samples'):
+                lines.append("**Examples:**\n")
+                for i, sample in enumerate(page['code_samples'][:4], 1):
+                    lang = sample.get('language', 'unknown')
+                    code = sample.get('code', sample if isinstance(sample, str) else '')
+                    lines.append(f"Example {i} ({lang}):")
+                    lines.append(f"```{lang}")
+                    lines.append(code)
+                    lines.append("```\n")
+
+            lines.append("---\n")
+
+        with open(filepath, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(lines))
 
     def _generate_github_references(self):
         """Generate references from GitHub source."""
